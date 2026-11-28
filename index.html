@@ -36,10 +36,14 @@
   .stat-item.warn { border-color: var(--warn); }
   .stat-item.dup { border-color: var(--dup); }
   .stat-val { font-size: 16px; font-weight: bold; display: block; }
-  .log-container { flex: 1; overflow-y: auto; border: 1px solid #334155; border-radius: 6px; background: #020617; min-height: 0; }
+  .log-container { flex: 1; overflow-y: auto; border: 1px solid #334155; border-radius: 6px; background: #020617; min-height: 0; position: relative; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
-  th { position: sticky; top: 0; background: #1e293b; color: var(--muted); text-align: left; padding: 8px; border-bottom: 1px solid #334155; z-index: 10; }
-  td { padding: 7px 8px; border-bottom: 1px solid #1e293b; font-family: Consolas, monospace; vertical-align: middle; word-wrap: break-word; }
+  th { position: sticky; top: 0; background: #1e293b; color: var(--muted); text-align: left; padding: 8px 6px; border-bottom: 1px solid #334155; z-index: 10; user-select: none; }
+  th.sortable { cursor: pointer; transition: background 0.12s, color 0.12s; }
+  th.sortable:hover { background: #334155; color: var(--text); }
+  th.sort-active { color: var(--accent); }
+  .sort-arrow { font-size: 10px; margin-left: 3px; opacity: 0.9; }
+  td { padding: 7px 6px; border-bottom: 1px solid #1e293b; font-family: Consolas, monospace; vertical-align: middle; word-wrap: break-word; }
 
   /* Výchozí podbarvení dle stavu */
   tr.row-OK { background: rgba(34, 197, 94, 0.14); }
@@ -61,6 +65,22 @@
 
   tr.row-deleted { text-decoration: line-through; opacity: 0.45; background: rgba(100, 116, 139, 0.15) !important; color: #94a3b8 !important; }
 
+  /* Zvýraznění právě zapisované / mazané položky */
+  tr.row-active-write {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    background: rgba(56, 189, 248, 0.32) !important;
+    color: #fff !important;
+    box-shadow: inset 5px 0 0 var(--accent);
+  }
+  tr.row-active-delete {
+    outline: 2px solid var(--err);
+    outline-offset: -2px;
+    background: rgba(239, 68, 68, 0.45) !important;
+    color: #fff !important;
+    box-shadow: inset 5px 0 0 var(--err);
+  }
+
   .pill { padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; display: inline-block; cursor: pointer; }
   .pill:hover { filter: brightness(1.15); }
   .pill-OK { background: var(--ok); color: #000; }
@@ -73,6 +93,7 @@
 
   .row-flex { display: flex; gap: 6px; align-items: center; }
   input[type="text"], input[type="number"], select { background: #0f172a; border: 1px solid #334155; color: #fff; padding: 5px 7px; border-radius: 4px; width: 100%; font-size: 12px; }
+  input:disabled { opacity: 0.45; cursor: not-allowed; }
   .del-btn { cursor: pointer; color: var(--err); font-weight: bold; font-size: 13px; background: none; border: none; padding: 0; }
   .export-panel { background: #020617; border: 1px solid #334155; border-radius: 6px; padding: 8px 10px; font-size: 12px; }
   .modal-overlay { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.7); z-index: 1000; align-items: center; justify-content: center; }
@@ -107,13 +128,19 @@
       </div>
 
       <!-- Extrakt -->
-      <div class="row-flex" style="border-top:1px solid #1e293b; padding-top:8px;">
-        <label style="font-size:12px; white-space:nowrap;">Extrakt Od:</label>
-        <input type="number" id="extractFrom" value="1" min="1" style="width:55px;">
-        <label style="font-size:12px;">Do:</label>
-        <input type="number" id="extractTo" value="100" min="1" style="width:60px;">
-        <button class="ok-btn" onclick="startReadingCycle()" style="flex:1;">🔍 Extrakt Dat</button>
-        <button class="danger" onclick="emergencyStop()" title="Zastavit makropad">⏹</button>
+      <div style="border-top:1px solid #1e293b; padding-top:8px; display:flex; flex-direction:column; gap:6px;">
+        <div class="row-flex">
+          <label style="font-size:12px; white-space:nowrap;">Extrakt Od:</label>
+          <input type="number" id="extractFrom" value="1" min="1" style="width:52px;">
+          <label style="font-size:12px;">Do:</label>
+          <input type="number" id="extractTo" value="100" min="1" style="width:58px;" disabled>
+          <button class="ok-btn" onclick="startReadingCycle()" style="flex:1;">🔍 Extrakt Dat</button>
+          <button class="danger" onclick="emergencyStop()" title="Zastavit makropad">⏹</button>
+        </div>
+        <label style="font-size:11px; color:var(--muted); cursor:pointer; display:flex; align-items:center; gap:5px;" title="Čte po blocích odspodu (12→1, 24→13...), automaticky pozná konec DB, přepočítá poslední stranu a doplní Celkem v DB.">
+          <input type="checkbox" id="extractAutoEnd" checked onchange="toggleAutoEndUI()">
+          <span><b>Auto-konec DB</b> (čtení 12→1, 24→13… a automatické zjištění počtu v DB)</span>
+        </label>
       </div>
 
       <!-- Zápis -->
@@ -218,18 +245,19 @@
       <button class="ok-btn" onclick="exportExcelFile()" style="padding:4px 12px;">📊 Stáhnout XLS</button>
     </div>
 
-    <div class="log-container">
+    <div class="log-container" id="logContainer">
       <table>
         <thead>
           <tr>
-            <th style="width:32px; text-align:center;" title="Vybrat ke smazání v DB">🗑</th>
-            <th style="width:105px;">Řádek / Pozice</th>
-            <th style="width:14%;">Data A</th>
-            <th style="width:11%;">Data B</th>
-            <th style="width:15%;">Data C (Excel)</th>
-            <th style="width:15%;">Data D (DB)</th>
-            <th style="width:125px;">Stav</th>
-            <th>Poznámka</th>
+            <th class="sortable" data-sort="selectedForDelete" onclick="setSort('selectedForDelete')" style="width:36px; text-align:center;" title="Seřadit dle výběru ke smazání">🗑<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="listIndex" onclick="setSort('listIndex')" style="width:54px;" title="Seřadit dle fyzického čísla polohy v DB">#<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="dbPos" onclick="setSort('dbPos')" style="width:82px;" title="Seřadit dle čísla pozice v DB">Pozice<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="a" onclick="setSort('a')" style="width:13%;">Data A<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="b" onclick="setSort('b')" style="width:11%;">Data B<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="c" onclick="setSort('c')" style="width:15%;">Data C (Excel)<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="d" onclick="setSort('d')" style="width:15%;">Data D (DB)<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="status" onclick="setSort('status')" style="width:120px;">Stav<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="note" onclick="setSort('note')">Poznámka<span class="sort-arrow"></span></th>
             <th style="width:52px;">Akce</th>
           </tr>
         </thead>
@@ -238,12 +266,11 @@
     </div>
   </div>
 
-  <!-- KOMPLETNÍ EDITOR POLOŽKY (stav, podbarvení, data, poznámka) -->
+  <!-- KOMPLETNÍ EDITOR POLOŽKY -->
   <div id="editModal" class="modal-overlay">
     <div class="modal-box">
       <h3>Upravit položku, stav a podbarvení</h3>
 
-      <!-- Rychlá změna stavu jedním klikem -->
       <div class="row-flex">
         <button class="ok-btn" style="flex:1;" onclick="quickSetStatus('OK')">✅ K zápisu (OK)</button>
         <button style="flex:1; background:var(--match); color:#000;" onclick="quickSetStatus('MATCH')">✔ Sedí (OK)</button>
@@ -336,13 +363,18 @@
   let dbData = [];
   let currentEditingLogId = null;
 
-  // Řízení běžících procesů
+  // Řízení běžících procesů (Extrakce)
   let readingActive = false;
   let extractStep = 0; // 0=A, 1=B, 2=Pos, 3=D
   let extractCurrentRow = 1;
+  let extractCurrentPage = -1;
+  let extractCurrentVisualRow = -1;
+  let extractPagesCompleted = 0;
+  let currentPageExtracted = []; // [{ id, visualRow }] pro přepočet poslední neúplné stránky
   let tempA = "", tempB = "", tempPos = "";
   let lastValidC = "";
 
+  // Zápis a Mazání
   let writeActive = false;
   let writeQueue = [];
   let writeIndex = 0;
@@ -350,6 +382,14 @@
   let deleteActive = false;
   let deleteQueue = [];
   let deleteIndex = 0;
+
+  // Zvýraznění a auto-scroll právě zpracovávaného řádku v logu
+  let activeRowId = null;
+  let activeRowMode = null; // 'write' | 'delete' | null
+
+  // Řazení tabulky (výchozí: poloha 1 dole, nejvyšší poloha nahoře)
+  let sortField = 'listIndex';
+  let sortDir = 'desc';
 
   // Web Serial
   let serialPort = null;
@@ -426,6 +466,11 @@
 
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
 
+  function toggleAutoEndUI() {
+    const auto = document.getElementById('extractAutoEnd').checked;
+    document.getElementById('extractTo').disabled = auto;
+  }
+
   // --- UKLÁDÁNÍ A NAČÍTÁNÍ STAVU ---
   function loadCoords() {
     const raw = localStorage.getItem('makropad_coords_v1');
@@ -440,7 +485,6 @@
         }
       } catch(e) {}
     }
-    // Bod 10 (#macroIO) je napevno
     savedCoords[10] = { x: 45, y: 54 };
     renderCoordsTable();
   }
@@ -485,10 +529,10 @@
     if (!Array.isArray(appState.logs)) appState.logs = [];
 
     document.getElementById('dbRetardation').value = appState.retardation;
+    toggleAutoEndUI();
     renderFolders();
     syncFolderTotalInput();
 
-    // Načtení uloženého Excelu
     const savedExcel = localStorage.getItem('dbAutomatExcelRaw');
     if (savedExcel) {
       document.getElementById('excelInput').value = savedExcel;
@@ -532,6 +576,8 @@
 
   function changeFolder() {
     appState.activeFolder = document.getElementById('folderSelect').value;
+    activeRowId = null;
+    activeRowMode = null;
     syncFolderTotalInput();
     saveState(); renderLog(); updateStats();
   }
@@ -543,6 +589,8 @@
       appState.folders.push(clean);
       appState.activeFolder = clean;
       appState.folderTotals[clean] = 50;
+      activeRowId = null;
+      activeRowMode = null;
       saveState(); renderFolders(); syncFolderTotalInput(); renderLog(); updateStats();
     }
   }
@@ -554,11 +602,42 @@
       delete appState.folderTotals[appState.activeFolder];
       appState.folders = appState.folders.filter(f => f !== appState.activeFolder);
       appState.activeFolder = appState.folders[0];
+      activeRowId = null;
+      activeRowMode = null;
       saveState(); renderFolders(); syncFolderTotalInput(); renderLog(); updateStats();
     }
   }
 
-  // --- WEB SERIAL (OBOUSMĚRNÁ KOMUNIKACE + AUTO-PŘIPOJENÍ) ---
+  // --- AUTO-SCROLL LOGU NA PRÁVĚ ZPRACOVÁVANOU POLOŽKU ---
+  function focusLogRow(itemId, mode) {
+    activeRowId = itemId;
+    activeRowMode = mode;
+    renderLog();
+    scrollLogToRowId(itemId);
+  }
+
+  function clearActiveLogRow() {
+    activeRowId = null;
+    activeRowMode = null;
+    renderLog();
+  }
+
+  function scrollLogToRowId(itemId) {
+    const container = document.getElementById('logContainer');
+    if (!container) return;
+    const tr = container.querySelector(`tbody tr[data-id="${itemId}"]`);
+    if (!tr) return;
+
+    const cRect = container.getBoundingClientRect();
+    const rRect = tr.getBoundingClientRect();
+    const targetTop = container.scrollTop + (rRect.top - cRect.top) - (container.clientHeight / 2) + (rRect.height / 2);
+    container.scrollTo({
+      top: Math.max(0, targetTop),
+      behavior: 'smooth'
+    });
+  }
+
+  // --- WEB SERIAL ---
   function resetSerialUI() {
     serialWriter = null;
     serialPort = null;
@@ -664,6 +743,8 @@
     writeActive = false;
     deleteActive = false;
     extractStep = 0;
+    currentPageExtracted = [];
+    clearActiveLogRow();
     if (serialWriter) await sendToMacro("STOP");
     setStepLabel("ZASTAVENO UŽIVATELEM", "var(--err)");
   }
@@ -692,6 +773,29 @@
       return;
     }
 
+    if (msg.startsWith("ITEM:")) {
+      // Formát: ITEM:<strana>:<vizualniRadek 0..11>:<nominalniPoloha>
+      const parts = msg.split(":");
+      const p = parseInt(parts[1], 10);
+      const v = parseInt(parts[2], 10);
+      const nom = parseInt(parts[3], 10);
+      if (!isNaN(p) && !isNaN(v) && !isNaN(nom) && readingActive) {
+        if (extractCurrentPage !== -1 && p !== extractCurrentPage) {
+          extractPagesCompleted++;
+          currentPageExtracted = [];
+        } else if (extractCurrentPage === -1) {
+          currentPageExtracted = [];
+        }
+        extractCurrentPage = p;
+        extractCurrentVisualRow = v;
+        extractCurrentRow = nom;
+        extractStep = 0;
+        tempA = ""; tempB = ""; tempPos = "";
+        setStepLabel(`EXTRAKT: Strana ${p + 1}, pozice na obr. ${v + 1}/12 (poloha #${nom})...`);
+      }
+      return;
+    }
+
     if (msg.startsWith("BOD ")) {
       document.getElementById('lastCoordBox').textContent = `Zaměřovač (Tl. 18): ${msg}`;
       return;
@@ -701,6 +805,7 @@
       if (readingActive) {
         readingActive = false;
         extractStep = 0;
+        currentPageExtracted = [];
         setStepLabel("HOTOVO: Extrakce dokončena.", "var(--ok)");
       }
       return;
@@ -709,6 +814,7 @@
     if (msg === "BATCH_STOPPED") {
       readingActive = false;
       extractStep = 0;
+      currentPageExtracted = [];
       return;
     }
 
@@ -724,6 +830,7 @@
 
     if (msg === "W_ABORT" && writeActive) {
       writeActive = false;
+      clearActiveLogRow();
       setStepLabel("ZÁPIS PŘERUŠEN", "var(--err)");
       return;
     }
@@ -794,28 +901,39 @@
     await sendToMacro(`GOTO:${X}:${N}`);
   }
 
-  // --- EXTRAKCE DAT (NOVÁ VERZE VČ. DATA D + AUTO-STOP NA DUPLICITNÍ POZICI) ---
+  // --- EXTRAKCE DAT (BLOKOVĚ ODSPODU 12→1, 24→13… + AUTO-DETEKCE KONCE DB) ---
   async function startReadingCycle() {
     if (!(await ensureSerialConnected())) return;
     if (dbData.length === 0) return alert("Nejprve načti data z Excelu!");
 
     await syncCoordsToMacro();
 
+    const autoEnd = document.getElementById('extractAutoEnd').checked;
     const startItem = Math.max(1, parseInt(document.getElementById('extractFrom').value, 10) || 1);
-    const endItem = Math.max(startItem, parseInt(document.getElementById('extractTo').value, 10) || 100);
+    const endItem = autoEnd
+      ? 2400
+      : Math.max(startItem, parseInt(document.getElementById('extractTo').value, 10) || 100);
     const totalItems = Math.max(1, parseInt(document.getElementById('dbTotalItems').value, 10) || 50);
 
     readingActive = true;
     extractStep = 0;
-    extractCurrentRow = startItem;
+    extractCurrentPage = -1;
+    extractCurrentVisualRow = -1;
+    extractPagesCompleted = 0;
+    currentPageExtracted = [];
+    extractCurrentRow = autoEnd ? (Math.floor((startItem - 1) / 12) * 12 + 12) : Math.min(Math.floor((startItem - 1) / 12) * 12 + 12, endItem);
     tempA = ""; tempB = ""; tempPos = "";
 
     const io = document.getElementById('macroIO');
     io.value = "";
     io.focus();
 
-    setStepLabel(`EXTRAKT: Čtu řádek ${extractCurrentRow} (zastavím při duplicitní pozici)...`);
-    await sendToMacro(`READ_BATCH:${startItem}:${endItem}:${totalItems}`);
+    setStepLabel(
+      autoEnd
+        ? `EXTRAKT (Auto-konec DB): Spouštím čtení po blocích 12→1 od #${startItem}...`
+        : `EXTRAKT (Rozsah ${startItem}–${endItem}): Spouštím čtení po blocích odspodu...`
+    );
+    await sendToMacro(`READ_BATCH:${startItem}:${endItem}:${totalItems}:${autoEnd ? 1 : 0}`);
   }
 
   // --- ZÁPIS DAT C DO DB (POUZE NESEDÍCÍ) ---
@@ -829,7 +947,6 @@
     const folderLogs = appState.logs.filter(l => l.folder === appState.activeFolder);
     const missingIdx = folderLogs.some(l => !l.listIndex);
     if (missingIdx) {
-      // Seřadí od nejstaršího po nejnovější a přiřadí 1..N
       const sorted = [...folderLogs].sort((a, b) => (a.seq || a.id) - (b.seq || b.id));
       sorted.forEach((item, idx) => { item.listIndex = idx + 1; });
       saveState();
@@ -837,7 +954,6 @@
   }
 
   function getEffectiveDbRow(item) {
-    // Spočítá, kolik smazaných položek leží fyzicky nad touto položkou
     const deletedAbove = appState.logs.filter(l =>
       l.folder === appState.activeFolder &&
       l.deleted &&
@@ -851,7 +967,7 @@
     const c = (item.c || "").trim();
     const d = (item.d || "").trim();
     if (!c) return false;
-    if (c === d) return false; // Už sedí s Excelem -> nezapisovat!
+    if (c === d) return false;
     return true;
   }
 
@@ -888,7 +1004,6 @@
       return alert("Nebyly nalezeny žádné nesedící položky k zápisu (všechny buď už sedí s Excelem, nebo nejsou ve stavu K zápisu).");
     }
 
-    // Řazení vzestupně podle fyzického řádku pro rychlý průchod shora dolů
     writeQueue = candidates.sort((a, b) => a.listIndex - b.listIndex);
     writeIndex = 0;
     writeActive = true;
@@ -900,6 +1015,7 @@
   async function processNextWriteItem() {
     if (!writeActive || writeIndex >= writeQueue.length) {
       writeActive = false;
+      clearActiveLogRow();
       setStepLabel("HOTOVO: Všechny nesedící položky zapsány!", "var(--ok)");
       alert("Zápis všech vybraných nesedících položek byl dokončen!");
       return;
@@ -909,6 +1025,9 @@
     const effRow = getEffectiveDbRow(item);
     const total = parseInt(document.getElementById('dbTotalItems').value, 10) || 50;
     const isFirst = (writeIndex === 0) ? 1 : 0;
+
+    // Automaticky odscrolluje log na právě zapisovaný řádek a zvýrazní ho
+    focusLogRow(item.id, 'write');
 
     // Připraví Data C do #macroIO a označí jej pro okamžité Ctrl+C
     const io = document.getElementById('macroIO');
@@ -927,7 +1046,7 @@
         item.status = "DENIED";
         item.statusText = "ZAMÍTNUTO (Ruční Deny)";
       } else {
-        item.d = item.c; // V DB už teď sedí nová hodnota!
+        item.d = item.c;
         item.status = "MATCH";
         item.statusText = "OK (Zapsáno)";
       }
@@ -953,7 +1072,6 @@
       return;
     }
 
-    // Sestupně od nejvyššího řádku, aby se řádky nad nimi neposouvaly
     deleteQueue = selected.sort((a, b) => b.listIndex - a.listIndex);
     deleteIndex = 0;
     deleteActive = true;
@@ -965,6 +1083,7 @@
   async function processNextDeleteItem() {
     if (!deleteActive || deleteIndex >= deleteQueue.length) {
       deleteActive = false;
+      clearActiveLogRow();
       setStepLabel("HOTOVO: Vybrané položky smazány z DB!", "var(--ok)");
       alert("Mazání vybraných položek bylo dokončeno.");
       return;
@@ -973,6 +1092,9 @@
     const item = deleteQueue[deleteIndex];
     const effRow = getEffectiveDbRow(item);
     const total = parseInt(document.getElementById('dbTotalItems').value, 10) || 50;
+
+    // Automaticky odscrolluje log na právě mazaný řádek a zvýrazní ho
+    focusLogRow(item.id, 'delete');
 
     setStepLabel(`MAŽU ${deleteIndex + 1}/${deleteQueue.length}: Řádek #${effRow} (${item.dbPosText})`, "var(--err)");
     await sendToMacro(`DELETE_ITEM:${effRow}:${total}`);
@@ -986,7 +1108,6 @@
       if (!item.statusText.includes("[SMAZÁNO]")) {
         item.statusText += " [SMAZÁNO]";
       }
-      // Průběžné snížení kolonky Celkem
       const totalInput = document.getElementById('dbTotalItems');
       let curTotal = parseInt(totalInput.value, 10) || 1;
       if (curTotal > 1) {
@@ -1007,7 +1128,6 @@
     const val = ioInput.value.trim();
     ioInput.value = "";
 
-    // Záchyt zaměřovače (fallback přes klávesnici)
     if (val.startsWith("BOD ")) {
       document.getElementById('lastCoordBox').textContent = `Zaměřovač (Tl. 18): ${val}`;
       return;
@@ -1016,47 +1136,84 @@
     if (!readingActive) return;
 
     if (extractStep === 0) {
-      // Data A
       tempA = val;
       extractStep = 1;
       setStepLabel(`EXTRAKT #${extractCurrentRow}: Přijato A (${tempA}), čekám na B...`);
     } else if (extractStep === 1) {
-      // Data B
       tempB = val;
       extractStep = 2;
       setStepLabel(`EXTRAKT #${extractCurrentRow}: Přijato B (${tempB}), čekám na Pozici...`);
     } else if (extractStep === 2) {
-      // Pozice v DB -> KONTROLA DUPLICITNÍ POZICE PRO AUTO-STOP!
       const cleanPos = val.trim();
-      const alreadyExists = appState.logs.some(l =>
+      const existingItem = cleanPos === "" ? null : appState.logs.find(l =>
         l.folder === appState.activeFolder &&
         !l.deleted &&
         String(l.dbPosRaw || l.dbPosText || "").replace(/^Pozice:\s*/i, "").trim().toLowerCase() === cleanPos.toLowerCase()
       );
 
-      if (alreadyExists && cleanPos !== "") {
+      if (existingItem) {
         readingActive = false;
         extractStep = 0;
         await sendToMacro("STOP");
-        setStepLabel(`ZASTAVENO: Pozice "${cleanPos}" už v logu existuje (konec seznamu).`, "var(--ok)");
+
+        // Automatická detekce konce DB a přepočet poloh na poslední (neúplné) straně
+        const canAutoDetectEnd =
+          (extractPagesCompleted > 0 || currentPageExtracted.length > 0) &&
+          typeof existingItem.listIndex === 'number' &&
+          existingItem.listIndex > 0 &&
+          extractCurrentVisualRow >= 0;
+
+        if (canAutoDetectEnd) {
+          const matchedIdx = existingItem.listIndex;
+          const vDup = extractCurrentVisualRow;
+          let renumberedCount = 0;
+
+          for (const entry of currentPageExtracted) {
+            const logItem = appState.logs.find(l => l.id === entry.id);
+            if (logItem) {
+              logItem.listIndex = matchedIdx + (entry.visualRow - vDup);
+              renumberedCount++;
+            }
+          }
+
+          const detectedTotal = matchedIdx + (11 - vDup);
+          if (detectedTotal >= 1) {
+            document.getElementById('dbTotalItems').value = detectedTotal;
+            appState.folderTotals[appState.activeFolder] = detectedTotal;
+          }
+
+          currentPageExtracted = [];
+          saveState();
+          updateStats();
+          renderLog();
+
+          setStepLabel(
+            `KONEC DB DETEKOVÁN! Celkem v DB: ${detectedTotal} položek` +
+            (renumberedCount > 0 ? ` (přepočteno posledních ${renumberedCount} poloh).` : ` (přesný násobek 12).`),
+            "var(--ok)"
+          );
+        } else {
+          currentPageExtracted = [];
+          setStepLabel(`ZASTAVENO: Pozice "${cleanPos}" už v logu existuje.`, "var(--warn)");
+        }
         return;
       }
 
       tempPos = cleanPos;
       extractStep = 3;
 
-      // Přednabije pole textem PRAZDNE, aby prázdné Data D nezůstalo přepsané starou schránkou
       ioInput.value = "PRAZDNE";
       ioInput.select();
       setStepLabel(`EXTRAKT #${extractCurrentRow}: Pozice ${tempPos} OK, čtu Data D (Name)...`);
       await sendToMacro("CONT");
     } else if (extractStep === 3) {
-      // Data D (existující název Testing characteristics v DB)
       const valD = (val === "PRAZDNE") ? "" : val;
-      evaluateLookupAndLog(tempA, tempB, tempPos, valD, extractCurrentRow);
-      extractCurrentRow++;
+      const newLog = evaluateLookupAndLog(tempA, tempB, tempPos, valD, extractCurrentRow);
+      if (newLog && extractCurrentVisualRow >= 0) {
+        currentPageExtracted.push({ id: newLog.id, visualRow: extractCurrentVisualRow });
+      }
       extractStep = 0;
-      setStepLabel(`EXTRAKT: Čtu řádek ${extractCurrentRow}...`);
+      setStepLabel(`EXTRAKT: Uložena poloha #${extractCurrentRow}, čekám na další položku...`);
     }
   });
 
@@ -1131,6 +1288,7 @@
       if (count > 1) {
         status = "DUP";
         statusText = isMatching ? `DUPLICITA (${count}x, Sedí)` : `DUPLICITA (${count}x)`;
+        autoDel = true; // Duplicitní položky automaticky zaškrtnuty ke smazání
       } else if (isMatching) {
         status = "MATCH";
         statusText = "OK (Sedí v DB)";
@@ -1161,6 +1319,65 @@
 
     appState.logs.unshift(newLog);
     saveState(); updateStats(); renderLog();
+    return newLog;
+  }
+
+  // --- ŘAZENÍ TABULKY ---
+  function setSort(field) {
+    if (sortField === field) {
+      sortDir = (sortDir === 'asc') ? 'desc' : 'asc';
+    } else {
+      sortField = field;
+      // U polohy a výběru ke smazání dává smysl začít sestupně, u textů vzestupně
+      sortDir = (field === 'listIndex' || field === 'selectedForDelete') ? 'desc' : 'asc';
+    }
+    renderLog();
+  }
+
+  function getCleanDbPos(item) {
+    return String(item.dbPosRaw || item.dbPosText || "").replace(/^Pozice:\s*/i, "").trim();
+  }
+
+  function sortLogsArray(logs) {
+    const dir = (sortDir === 'asc') ? 1 : -1;
+    const statusRank = { MISSING: 1, DUP: 2, DENIED: 3, MULTI: 4, OK: 5, MATCH: 6 };
+
+    return [...logs].sort((a, b) => {
+      let cmp = 0;
+      if (sortField === 'listIndex') {
+        cmp = (Number(a.listIndex) || 0) - (Number(b.listIndex) || 0);
+      } else if (sortField === 'selectedForDelete') {
+        const va = a.deleted ? 2 : (a.selectedForDelete ? 1 : 0);
+        const vb = b.deleted ? 2 : (b.selectedForDelete ? 1 : 0);
+        cmp = va - vb;
+      } else if (sortField === 'dbPos') {
+        cmp = getCleanDbPos(a).localeCompare(getCleanDbPos(b), 'cs', { numeric: true, sensitivity: 'base' });
+      } else if (sortField === 'status') {
+        cmp = (statusRank[a.status] || 99) - (statusRank[b.status] || 99);
+        if (cmp === 0) cmp = (a.statusText || "").localeCompare(b.statusText || "", 'cs', { sensitivity: 'base' });
+      } else {
+        const va = String(a[sortField] || "");
+        const vb = String(b[sortField] || "");
+        cmp = va.localeCompare(vb, 'cs', { numeric: true, sensitivity: 'base' });
+      }
+      if (cmp !== 0) return cmp * dir;
+      // Sekundární stabilní řazení dle polohy sestupně
+      return ((Number(b.listIndex) || 0) - (Number(a.listIndex) || 0)) || ((b.seq || b.id) - (a.seq || a.id));
+    });
+  }
+
+  function updateSortHeadersUI() {
+    document.querySelectorAll('th.sortable').forEach(th => {
+      const f = th.getAttribute('data-sort');
+      const arrow = th.querySelector('.sort-arrow');
+      if (f === sortField) {
+        th.classList.add('sort-active');
+        if (arrow) arrow.textContent = (sortDir === 'asc') ? '▲' : '▼';
+      } else {
+        th.classList.remove('sort-active');
+        if (arrow) arrow.textContent = '';
+      }
+    });
   }
 
   // --- VYKRESLENÍ LOGU & STATISTIK ---
@@ -1174,24 +1391,33 @@
   }
 
   function renderLog() {
+    updateSortHeadersUI();
     const hideMatched = document.getElementById('onlyErrors').checked;
     const tbody = document.getElementById('logBody');
     tbody.innerHTML = "";
+
     let curLogs = appState.logs.filter(l => l.folder === appState.activeFolder);
     if (hideMatched) curLogs = curLogs.filter(l => l.status !== 'MATCH');
+    curLogs = sortLogsArray(curLogs);
 
     for (const item of curLogs) {
       const tr = document.createElement('tr');
+      tr.dataset.id = String(item.id);
+
       let cls = `row-${item.status}`;
       if (item.rowBg) cls += ` bg-${item.rowBg}`;
       if (item.deleted) cls += " row-deleted";
+      if (activeRowId === item.id) {
+        cls += (activeRowMode === 'delete') ? " row-active-delete" : " row-active-write";
+      }
       tr.className = cls;
 
       const valC = (item.c || "").trim();
       const valD = (item.d || "").trim();
       const dClass = (valC && valD === valC) ? "match-d" : (valC ? "mismatch-d" : "");
       const dDisplay = valD ? escapeHtml(valD) : "<span style='opacity:0.4;'>—</span>";
-      const rowBadge = item.listIndex ? `<span style="color:var(--accent); font-weight:bold;">#${item.listIndex}</span> ` : "";
+      const idxDisplay = item.listIndex ? `<span style="color:var(--accent); font-weight:bold;">#${item.listIndex}</span>` : "<span style='opacity:0.4;'>—</span>";
+      const posDisplay = escapeHtml(getCleanDbPos(item) || "—");
       const safeNote = item.note || "";
 
       tr.innerHTML = `
@@ -1200,7 +1426,8 @@
                  onchange="toggleDeleteCheck(${item.id}, this.checked)"
                  title="${item.deleted ? 'Klikni pro obnovení smazané položky' : 'Vybrat ke smazání v DB'}">
         </td>
-        <td>${rowBadge}${escapeHtml(item.dbPosText)}</td>
+        <td>${idxDisplay}</td>
+        <td>${posDisplay}</td>
         <td>${escapeHtml(item.a || "")}</td>
         <td>${escapeHtml(item.b || "")}</td>
         <td>${escapeHtml(item.c || "")}</td>
@@ -1246,7 +1473,7 @@
     saveState(); updateStats(); renderLog();
   }
 
-  // --- KOMPLETNÍ EDITOR POLOŽKY (STAV, BARVA, DATA, POZNÁMKA) ---
+  // --- KOMPLETNÍ EDITOR POLOŽKY ---
   const STATUS_DEFAULT_LABELS = {
     OK: "K ZÁPISU (Nesedí)",
     MATCH: "OK (Sedí v DB)",
@@ -1265,7 +1492,7 @@
     document.getElementById('editStatusText').value = log.statusText || "";
     document.getElementById('editRowBg').value = log.rowBg || "";
     document.getElementById('editListIndex').value = log.listIndex || "";
-    document.getElementById('editDbPos').value = String(log.dbPosRaw || log.dbPosText || "").replace(/^Pozice:\s*/i, "");
+    document.getElementById('editDbPos').value = getCleanDbPos(log);
     document.getElementById('editA').value = log.a || "";
     document.getElementById('editB').value = log.b || "";
     document.getElementById('editC').value = log.c || "";
@@ -1278,7 +1505,6 @@
   function quickSetStatus(newStatus) {
     document.getElementById('editStatus').value = newStatus;
     document.getElementById('editStatusText').value = STATUS_DEFAULT_LABELS[newStatus] || newStatus;
-    // Reset vlastního podbarvení na výchozí pro nový stav, aby barva hned odpovídala
     document.getElementById('editRowBg').value = "";
     setupDenyNoteUI(newStatus, document.getElementById('editNoteInput').value);
   }
@@ -1382,7 +1608,7 @@
     const expOk = document.getElementById('expOk').checked;
     const expMatch = document.getElementById('expMatch').checked;
 
-    const toExport = appState.logs.filter(l => l.folder === appState.activeFolder).filter(l => {
+    const filtered = appState.logs.filter(l => l.folder === appState.activeFolder).filter(l => {
       if (l.status === 'MISSING') return expMissing;
       if (l.status === 'MULTI' || l.status === 'DENIED') return expDenied;
       if (l.status === 'DUP') return expDup;
@@ -1391,6 +1617,7 @@
       return false;
     });
 
+    const toExport = sortLogsArray(filtered);
     if (toExport.length === 0) return alert("S tímto filtrem nebyly nalezeny žádné záznamy.");
 
     let html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:x="urn:schemas-microsoft-com:office:excel" xmlns="http://www.w3.org/TR/REC-html40">
