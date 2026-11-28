@@ -183,6 +183,7 @@
           <option value="EXTRACT">1. Extrahování dat (8 bodů vč. Data D)</option>
           <option value="WRITE">2. Zápis dat C (9 bodů vč. Num.Meas. & Save)</option>
           <option value="DELETE">3. Smazání položek (3 body)</option>
+          <option value="MACRO_IO">4. Pouze pole #macroIO v HTML (1 bod / 2. monitor)</option>
         </select>
       </div>
       <div class="row-flex">
@@ -406,7 +407,7 @@
     globalSeq: 1
   };
 
-  // --- SOUŘADNICE (20 bodů, v krocích po 4 px) ---
+  // --- SOUŘADNICE (20 bodů, v krocích po 4 px od [0, 0] HLAVNÍ obrazovky) ---
   const COORD_NAMES = {
     0: "1. položka v seznamu",
     1: "Tlačítko Change",
@@ -418,7 +419,7 @@
     7: "Pole Name (vložení Data C)",
     8: "Tlačítko Search",
     9: "Tlačítko Adopt / Allow",
-    10: "HTML okno (#macroIO - pevné)",
+    10: "Pole #macroIO (v HTML)",
     11: "Pole Position (v General)",
     12: "Tlačítko Cancel / Zavřít",
     13: "Position 2 (rezerva)",
@@ -441,7 +442,7 @@
     {x: 160, y: 75},  // 7
     {x: 463, y: 157}, // 8
     {x: 464, y: 220}, // 9
-    {x: 45,  y: 54},  // 10 (#macroIO)
+    {x: 45,  y: 54},  // 10 (#macroIO - lze samostatně nakalibrovat i na 2. monitor)
     {x: 78,  y: 74},  // 11
     {x: 444, y: 207}, // 12
     {x: 78,  y: 54},  // 13
@@ -454,9 +455,10 @@
   ];
 
   const CAL_SEQUENCES = {
-    EXTRACT: [0, 2, 3, 4, 5, 11, 19, 12],
-    WRITE:   [0, 1, 5, 6, 7, 8, 9, 17, 18],
-    DELETE:  [0, 14, 15]
+    EXTRACT:  [0, 2, 3, 4, 5, 11, 19, 12],
+    WRITE:    [0, 1, 5, 6, 7, 8, 9, 17, 18],
+    DELETE:   [0, 14, 15],
+    MACRO_IO: [10]
   };
 
   let savedCoords = [];
@@ -485,7 +487,6 @@
         }
       } catch(e) {}
     }
-    savedCoords[10] = { x: 45, y: 54 };
     renderCoordsTable();
   }
 
@@ -495,7 +496,7 @@
   }
 
   function resetDefaultCoords() {
-    if (!confirm("Obnovit všechny souřadnice na výchozí hodnoty?")) return;
+    if (!confirm("Obnovit všechny souřadnice na výchozí hodnoty (včetně pole #macroIO)?")) return;
     savedCoords = DEFAULT_COORDS.map(c => ({...c}));
     saveCoords();
   }
@@ -774,7 +775,6 @@
     }
 
     if (msg.startsWith("ITEM:")) {
-      // Formát: ITEM:<strana>:<vizualniRadek 0..11>:<nominalniPoloha>
       const parts = msg.split(":");
       const p = parseInt(parts[1], 10);
       const v = parseInt(parts[2], 10);
@@ -865,7 +865,7 @@
       document.getElementById('btnCancelCal').style.display = 'none';
       document.getElementById('calInstructionBox').style.display = 'none';
       setStepLabel("KALIBRACE DOKONČENA A ULOŽENA!", "var(--ok)");
-      alert("Kalibrace všech bodů byla úspěšně dokončena a uložena!");
+      alert("Kalibrace byla úspěšně dokončena a uložena!");
       return;
     }
 
@@ -874,10 +874,18 @@
     const cur = savedCoords[ptIdx];
 
     document.getElementById('calStepTitle').textContent = `Krok ${webCalIdx + 1}/${webCalList.length}: ${name.toUpperCase()}`;
-    document.getElementById('calStepDesc').innerHTML =
-      `1) Stiskni <b>Tlačítko 4</b> -> makropad přepne do DB a najede na [${cur.x}, ${cur.y}].<br>` +
-      `2) Šipkami (1,2,3,6) dolaď kurzor přesně na cíl.<br>` +
-      `3) Znovu stiskni <b>Tlačítko 4</b> pro uložení a přechod na další bod.`;
+
+    if (ptIdx === 10) {
+      document.getElementById('calStepDesc').innerHTML =
+        `1) Stiskni <b>Tlačítko 4</b> -> okno se <b>NEPŘEPÍNÁ</b>; myš se bezpečně zarovná do rohu [0, 0] hlavní obrazovky a najede na [${cur.x}, ${cur.y}].<br>` +
+        `2) Šipkami (1,2,3,6; <b>Tl. 5</b> = rychlý posun 40 px) najeď doprostřed pole <b>#macroIO</b> (klidně na pravý monitor).<br>` +
+        `3) Znovu stiskni <b>Tlačítko 4</b> pro uložení pozice.`;
+    } else {
+      document.getElementById('calStepDesc').innerHTML =
+        `1) Stiskni <b>Tlačítko 4</b> -> makropad přepne do DB, zarovná se do [0, 0] hlavní obrazovky a najede na [${cur.x}, ${cur.y}].<br>` +
+        `2) Šipkami (1,2,3,6) dolaď kurzor přesně na cíl.<br>` +
+        `3) Znovu stiskni <b>Tlačítko 4</b> pro uložení a přechod na další bod.`;
+    }
 
     await sendToMacro(`CAL_PREPARE:${ptIdx}`);
   }
@@ -1026,10 +1034,8 @@
     const total = parseInt(document.getElementById('dbTotalItems').value, 10) || 50;
     const isFirst = (writeIndex === 0) ? 1 : 0;
 
-    // Automaticky odscrolluje log na právě zapisovaný řádek a zvýrazní ho
     focusLogRow(item.id, 'write');
 
-    // Připraví Data C do #macroIO a označí jej pro okamžité Ctrl+C
     const io = document.getElementById('macroIO');
     io.value = item.c;
     io.focus();
@@ -1093,7 +1099,6 @@
     const effRow = getEffectiveDbRow(item);
     const total = parseInt(document.getElementById('dbTotalItems').value, 10) || 50;
 
-    // Automaticky odscrolluje log na právě mazaný řádek a zvýrazní ho
     focusLogRow(item.id, 'delete');
 
     setStepLabel(`MAŽU ${deleteIndex + 1}/${deleteQueue.length}: Řádek #${effRow} (${item.dbPosText})`, "var(--err)");
@@ -1156,7 +1161,6 @@
         extractStep = 0;
         await sendToMacro("STOP");
 
-        // Automatická detekce konce DB a přepočet poloh na poslední (neúplné) straně
         const canAutoDetectEnd =
           (extractPagesCompleted > 0 || currentPageExtracted.length > 0) &&
           typeof existingItem.listIndex === 'number' &&
@@ -1288,7 +1292,7 @@
       if (count > 1) {
         status = "DUP";
         statusText = isMatching ? `DUPLICITA (${count}x, Sedí)` : `DUPLICITA (${count}x)`;
-        autoDel = true; // Duplicitní položky automaticky zaškrtnuty ke smazání
+        autoDel = true;
       } else if (isMatching) {
         status = "MATCH";
         statusText = "OK (Sedí v DB)";
@@ -1328,7 +1332,6 @@
       sortDir = (sortDir === 'asc') ? 'desc' : 'asc';
     } else {
       sortField = field;
-      // U polohy a výběru ke smazání dává smysl začít sestupně, u textů vzestupně
       sortDir = (field === 'listIndex' || field === 'selectedForDelete') ? 'desc' : 'asc';
     }
     renderLog();
@@ -1361,7 +1364,6 @@
         cmp = va.localeCompare(vb, 'cs', { numeric: true, sensitivity: 'base' });
       }
       if (cmp !== 0) return cmp * dir;
-      // Sekundární stabilní řazení dle polohy sestupně
       return ((Number(b.listIndex) || 0) - (Number(a.listIndex) || 0)) || ((b.seq || b.id) - (a.seq || a.id));
     });
   }
