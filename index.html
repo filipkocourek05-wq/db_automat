@@ -11,6 +11,7 @@
   }
   * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
   body { margin: 0; padding: 14px; background: var(--bg); color: var(--text); display: grid; grid-template-columns: 440px 1fr; gap: 14px; height: 100vh; overflow: hidden; }
+  body.col-resizing { cursor: col-resize !important; user-select: none !important; }
   .card { background: var(--panel); border-radius: 10px; padding: 14px; display: flex; flex-direction: column; gap: 10px; border: 1px solid #334155; overflow: hidden; position: relative; }
   h2, h3 { margin: 0; font-size: 14px; color: var(--accent); text-transform: uppercase; letter-spacing: 0.5px; }
   .macro-target-box { background: #020617; border: 3px solid var(--accent); border-radius: 8px; padding: 10px; text-align: center; }
@@ -36,14 +37,59 @@
   .stat-item.warn { border-color: var(--warn); }
   .stat-item.dup { border-color: var(--dup); }
   .stat-val { font-size: 16px; font-weight: bold; display: block; }
-  .log-container { flex: 1; overflow-y: auto; border: 1px solid #334155; border-radius: 6px; background: #020617; min-height: 0; position: relative; }
+  .log-container { flex: 1; overflow: auto; border: 1px solid #334155; border-radius: 6px; background: #020617; min-height: 0; position: relative; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; table-layout: fixed; }
-  th { position: sticky; top: 0; background: #1e293b; color: var(--muted); text-align: left; padding: 8px 6px; border-bottom: 1px solid #334155; z-index: 10; user-select: none; }
+  th {
+    position: sticky;
+    top: 0;
+    background: #1e293b;
+    color: var(--muted);
+    text-align: left;
+    padding: 8px 10px 8px 6px;
+    border-bottom: 1px solid #334155;
+    border-right: 1px solid #293548;
+    z-index: 10;
+    user-select: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  th:last-child { border-right: none; }
   th.sortable { cursor: pointer; transition: background 0.12s, color 0.12s; }
   th.sortable:hover { background: #334155; color: var(--text); }
   th.sort-active { color: var(--accent); }
   .sort-arrow { font-size: 10px; margin-left: 3px; opacity: 0.9; }
-  td { padding: 7px 6px; border-bottom: 1px solid #1e293b; font-family: Consolas, monospace; vertical-align: middle; word-wrap: break-word; }
+  .col-resizer {
+    position: absolute;
+    top: 0;
+    right: 0;
+    width: 7px;
+    height: 100%;
+    cursor: col-resize;
+    z-index: 20;
+    background: transparent;
+  }
+  .col-resizer:hover,
+  .col-resizer.resizing {
+    background: var(--accent);
+    opacity: 0.7;
+  }
+  td {
+    padding: 7px 6px;
+    border-bottom: 1px solid #1e293b;
+    font-family: Consolas, monospace;
+    vertical-align: middle;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+  /* Jednořádkové buňky bez zalamování (Stav a Poznámka) */
+  td.col-nowrap {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    overflow-wrap: normal;
+    word-break: normal;
+  }
 
   /* Výchozí podbarvení dle stavu */
   tr.row-OK { background: rgba(34, 197, 94, 0.14); }
@@ -81,7 +127,19 @@
     box-shadow: inset 5px 0 0 var(--err);
   }
 
-  .pill { padding: 2px 6px; border-radius: 4px; font-size: 11px; font-weight: bold; display: inline-block; cursor: pointer; }
+  .pill {
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: bold;
+    display: inline-block;
+    cursor: pointer;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+  }
   .pill:hover { filter: brightness(1.15); }
   .pill-OK { background: var(--ok); color: #000; }
   .pill-MATCH { background: var(--match); color: #000; }
@@ -229,9 +287,12 @@
         <button onclick="addFolder()">+ Složka</button>
         <button class="danger" onclick="deleteFolder()">Smazat složku</button>
       </div>
-      <label style="font-size:12px; cursor:pointer;">
-        <input type="checkbox" id="onlyErrors" onchange="renderLog()"> Skrýt již sedící položky
-      </label>
+      <div class="row-flex" style="gap:10px;">
+        <button class="secondary" onclick="resetColumnWidths()" style="padding:4px 8px; font-size:11px;" title="Obnovit výchozí šířky sloupců">↺ Šířky</button>
+        <label style="font-size:12px; cursor:pointer;">
+          <input type="checkbox" id="onlyErrors" onchange="renderLog()"> Skrýt již sedící položky
+        </label>
+      </div>
     </div>
 
     <div class="row-flex export-panel" style="justify-content:space-between; flex-wrap:wrap;">
@@ -247,19 +308,31 @@
     </div>
 
     <div class="log-container" id="logContainer">
-      <table>
+      <table id="logTable">
+        <colgroup id="logColGroup">
+          <col>
+          <col>
+          <col>
+          <col>
+          <col>
+          <col>
+          <col>
+          <col>
+          <col>
+          <col>
+        </colgroup>
         <thead>
           <tr>
-            <th class="sortable" data-sort="selectedForDelete" onclick="setSort('selectedForDelete')" style="width:36px; text-align:center;" title="Seřadit dle výběru ke smazání">🗑<span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="listIndex" onclick="setSort('listIndex')" style="width:54px;" title="Seřadit dle fyzického čísla polohy v DB">#<span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="dbPos" onclick="setSort('dbPos')" style="width:82px;" title="Seřadit dle čísla pozice v DB">Pozice<span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="a" onclick="setSort('a')" style="width:13%;">Data A<span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="b" onclick="setSort('b')" style="width:11%;">Data B<span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="c" onclick="setSort('c')" style="width:15%;">Data C (Excel)<span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="d" onclick="setSort('d')" style="width:15%;">Data D (DB)<span class="sort-arrow"></span></th>
-            <th class="sortable" data-sort="status" onclick="setSort('status')" style="width:120px;">Stav<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="selectedForDelete" onclick="setSort('selectedForDelete')" style="text-align:center;" title="Seřadit dle výběru ke smazání">🗑<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="listIndex" onclick="setSort('listIndex')" title="Seřadit dle fyzického čísla polohy v DB">#<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="dbPos" onclick="setSort('dbPos')" title="Seřadit dle čísla pozice v DB">Pozice<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="a" onclick="setSort('a')">Data A<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="b" onclick="setSort('b')">Data B<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="c" onclick="setSort('c')">Data C (Excel)<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="d" onclick="setSort('d')">Data D (DB)<span class="sort-arrow"></span></th>
+            <th class="sortable" data-sort="status" onclick="setSort('status')">Stav<span class="sort-arrow"></span></th>
             <th class="sortable" data-sort="note" onclick="setSort('note')">Poznámka<span class="sort-arrow"></span></th>
-            <th style="width:52px;">Akce</th>
+            <th>Akce</th>
           </tr>
         </thead>
         <tbody id="logBody"></tbody>
@@ -371,7 +444,7 @@
   let extractCurrentPage = -1;
   let extractCurrentVisualRow = -1;
   let extractPagesCompleted = 0;
-  let currentPageExtracted = []; // [{ id, visualRow }] pro přepočet poslední neúplné stránky
+  let currentPageExtracted = [];
   let tempA = "", tempB = "", tempPos = "";
   let lastValidC = "";
 
@@ -391,6 +464,11 @@
   // Řazení tabulky (výchozí: poloha 1 dole, nejvyšší poloha nahoře)
   let sortField = 'listIndex';
   let sortDir = 'desc';
+  let suppressSortClick = false;
+
+  // Výchozí šířky sloupců (10 sloupců)
+  const DEFAULT_COL_WIDTHS = ['36px', '54px', '82px', '13%', '11%', '15%', '15%', '125px', '', '54px'];
+  const COL_WIDTHS_STORAGE_KEY = 'dbAutomatColWidths';
 
   // Web Serial
   let serialPort = null;
@@ -442,7 +520,7 @@
     {x: 160, y: 75},  // 7
     {x: 463, y: 157}, // 8
     {x: 464, y: 220}, // 9
-    {x: 45,  y: 54},  // 10 (#macroIO - lze samostatně nakalibrovat i na 2. monitor)
+    {x: 45,  y: 54},  // 10 (#macroIO)
     {x: 78,  y: 74},  // 11
     {x: 444, y: 207}, // 12
     {x: 78,  y: 54},  // 13
@@ -451,7 +529,7 @@
     {x: 0,   y: 0},   // 16
     {x: 200, y: 150}, // 17
     {x: 464, y: 220}, // 18
-    {x: 179, y: 94}   // 19 (Data D - existující název Testing char.)
+    {x: 179, y: 94}   // 19
   ];
 
   const CAL_SEQUENCES = {
@@ -471,6 +549,104 @@
   function toggleAutoEndUI() {
     const auto = document.getElementById('extractAutoEnd').checked;
     document.getElementById('extractTo').disabled = auto;
+  }
+
+  // --- ÚPRAVA ŠÍŘKY SLOUPCŮ TABULKY ---
+  function applyDefaultColumnWidths() {
+    const table = document.getElementById('logTable');
+    const cols = document.querySelectorAll('#logColGroup col');
+    cols.forEach((col, i) => {
+      col.style.width = DEFAULT_COL_WIDTHS[i] || '';
+    });
+    table.style.width = '100%';
+  }
+
+  function loadColumnWidths() {
+    const table = document.getElementById('logTable');
+    const cols = document.querySelectorAll('#logColGroup col');
+    const raw = localStorage.getItem(COL_WIDTHS_STORAGE_KEY);
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length === cols.length && parsed.every(n => typeof n === 'number' && n >= 24)) {
+          let total = 0;
+          cols.forEach((col, i) => {
+            col.style.width = parsed[i] + 'px';
+            total += parsed[i];
+          });
+          table.style.width = total + 'px';
+          return;
+        }
+      } catch (e) {}
+    }
+    applyDefaultColumnWidths();
+  }
+
+  function resetColumnWidths() {
+    localStorage.removeItem(COL_WIDTHS_STORAGE_KEY);
+    applyDefaultColumnWidths();
+  }
+
+  function initColumnResizers() {
+    const table = document.getElementById('logTable');
+    const cols = Array.from(document.querySelectorAll('#logColGroup col'));
+    const ths = Array.from(table.querySelectorAll('thead th'));
+
+    ths.forEach((th, colIdx) => {
+      const handle = document.createElement('div');
+      handle.className = 'col-resizer';
+      handle.title = 'Táhni pro změnu šířky sloupce (dvojklik = reset šířek)';
+
+      handle.addEventListener('click', (e) => {
+        e.stopPropagation();
+      });
+
+      handle.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        resetColumnWidths();
+      });
+
+      handle.addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+
+        // Při prvním tažení zamkneme všechny sloupce na jejich aktuální pixelové šířky
+        const widths = ths.map(h => Math.max(28, Math.round(h.getBoundingClientRect().width)));
+        let total = widths.reduce((a, b) => a + b, 0);
+        cols.forEach((col, i) => { col.style.width = widths[i] + 'px'; });
+        table.style.width = total + 'px';
+
+        const startX = e.clientX;
+        const startWidth = widths[colIdx];
+
+        handle.classList.add('resizing');
+        document.body.classList.add('col-resizing');
+
+        function onMouseMove(ev) {
+          const newWidth = Math.max(28, Math.round(startWidth + (ev.clientX - startX)));
+          widths[colIdx] = newWidth;
+          cols[colIdx].style.width = newWidth + 'px';
+          table.style.width = widths.reduce((a, b) => a + b, 0) + 'px';
+        }
+
+        function onMouseUp() {
+          document.removeEventListener('mousemove', onMouseMove);
+          document.removeEventListener('mouseup', onMouseUp);
+          handle.classList.remove('resizing');
+          document.body.classList.remove('col-resizing');
+          localStorage.setItem(COL_WIDTHS_STORAGE_KEY, JSON.stringify(widths));
+          suppressSortClick = true;
+          setTimeout(() => { suppressSortClick = false; }, 120);
+        }
+
+        document.addEventListener('mousemove', onMouseMove);
+        document.addEventListener('mouseup', onMouseUp);
+      });
+
+      th.appendChild(handle);
+    });
+
+    loadColumnWidths();
   }
 
   // --- UKLÁDÁNÍ A NAČÍTÁNÍ STAVU ---
@@ -540,6 +716,7 @@
       parseExcel(false);
     }
 
+    initColumnResizers();
     loadCoords();
     updateStats();
     renderLog();
@@ -1127,6 +1304,7 @@
 
   // --- ZPRACOVÁNÍ VSTUPU Z #macroIO (PŘI EXTRAKCI) ---
   const ioInput = document.getElementById('macroIO');
+
   // Automatické zaostření pole #macroIO při přepnutí zpět do HTML okna nebo po F2 od makropadu
   window.addEventListener('focus', () => {
     if (readingActive) {
@@ -1141,6 +1319,7 @@
       ioInput.select();
     }
   });
+
   ioInput.addEventListener('keydown', async function(e) {
     if (e.key !== 'Enter') return;
     e.preventDefault();
@@ -1343,6 +1522,7 @@
 
   // --- ŘAZENÍ TABULKY ---
   function setSort(field) {
+    if (suppressSortClick) return;
     if (sortField === field) {
       sortDir = (sortDir === 'asc') ? 'desc' : 'asc';
     } else {
@@ -1435,6 +1615,7 @@
       const dDisplay = valD ? escapeHtml(valD) : "<span style='opacity:0.4;'>—</span>";
       const idxDisplay = item.listIndex ? `<span style="color:var(--accent); font-weight:bold;">#${item.listIndex}</span>` : "<span style='opacity:0.4;'>—</span>";
       const posDisplay = escapeHtml(getCleanDbPos(item) || "—");
+      const safeStatus = item.statusText || "";
       const safeNote = item.note || "";
 
       tr.innerHTML = `
@@ -1449,12 +1630,12 @@
         <td>${escapeHtml(item.b || "")}</td>
         <td>${escapeHtml(item.c || "")}</td>
         <td class="${dClass}">${dDisplay}</td>
-        <td>
-          <span class="pill pill-${item.status}" onclick="openEditModal(${item.id})" title="Klikni pro změnu stavu / podbarvení">
-            ${escapeHtml(item.statusText)}
+        <td class="col-nowrap">
+          <span class="pill pill-${item.status}" onclick="openEditModal(${item.id})" title="${escapeHtml(safeStatus)} (klikni pro úpravu)">
+            ${escapeHtml(safeStatus)}
           </span>
         </td>
-        <td style="font-size:11px;" title="${escapeHtml(safeNote)}">${escapeHtml(safeNote)}</td>
+        <td class="col-nowrap" style="font-size:11px;" title="${escapeHtml(safeNote)}">${escapeHtml(safeNote)}</td>
         <td>
           <div class="row-flex" style="gap:4px;">
             <button class="secondary" style="padding:2px 5px; font-size:11px;" onclick="openEditModal(${item.id})" title="Upravit položku, stav a barvu">✏️</button>
