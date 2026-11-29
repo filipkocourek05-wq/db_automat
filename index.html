@@ -82,7 +82,6 @@
     overflow-wrap: anywhere;
     word-break: break-word;
   }
-  /* Jednořádkové buňky bez zalamování (Stav a Poznámka) */
   td.col-nowrap {
     white-space: nowrap;
     overflow: hidden;
@@ -99,7 +98,7 @@
   tr.row-DUP { background: rgba(168, 85, 247, 0.22); color: #e9d5ff; }
   tr.row-DENIED { background: rgba(245, 158, 11, 0.38); color: #fff; font-weight: bold; }
 
-  /* Vlastní uživatelské podbarvení řádku (přepisuje výchozí) */
+  /* Vlastní uživatelské podbarvení řádku */
   tr.bg-none { background: transparent !important; color: var(--text) !important; font-weight: normal !important; }
   tr.bg-green { background: rgba(34, 197, 94, 0.24) !important; color: #dcfce7 !important; }
   tr.bg-teal { background: rgba(20, 184, 166, 0.22) !important; color: #ccfbf1 !important; }
@@ -185,20 +184,15 @@
         <input type="number" id="dbRetardation" value="0" min="0" step="50" style="width:70px;" onchange="onRetardationChange()">
       </div>
 
-      <!-- Extrakt -->
-      <div style="border-top:1px solid #1e293b; padding-top:8px; display:flex; flex-direction:column; gap:6px;">
+      <!-- Extrakt (pouze dosud neextrahované polohy) -->
+      <div style="border-top:1px solid #1e293b; padding-top:8px; display:flex; flex-direction:column; gap:5px;">
         <div class="row-flex">
-          <label style="font-size:12px; white-space:nowrap;">Extrakt Od:</label>
-          <input type="number" id="extractFrom" value="1" min="1" style="width:52px;">
-          <label style="font-size:12px;">Do:</label>
-          <input type="number" id="extractTo" value="100" min="1" style="width:58px;" disabled>
-          <button class="ok-btn" onclick="startReadingCycle()" style="flex:1;">🔍 Extrakt Dat</button>
+          <button class="ok-btn" onclick="startReadingCycle()" style="flex:1;">🔍 Extrakt chybějících dat</button>
           <button class="danger" onclick="emergencyStop()" title="Zastavit makropad">⏹</button>
         </div>
-        <label style="font-size:11px; color:var(--muted); cursor:pointer; display:flex; align-items:center; gap:5px;" title="Čte po blocích odspodu (12→1, 24→13...), automaticky pozná konec DB, přepočítá poslední stranu a doplní Celkem v DB.">
-          <input type="checkbox" id="extractAutoEnd" checked onchange="toggleAutoEndUI()">
-          <span><b>Auto-konec DB</b> (čtení 12→1, 24→13… a automatické zjištění počtu v DB)</span>
-        </label>
+        <div style="font-size:11px; color:var(--muted);">
+          Extrahuje jen dosud nenačtené polohy (12→1, 24→13…) a sám pozná konec DB.
+        </div>
       </div>
 
       <!-- Zápis -->
@@ -238,7 +232,7 @@
     <div class="cal-panel">
       <div class="row-flex">
         <select id="calModeSelect" style="flex:1;">
-          <option value="EXTRACT">1. Extrahování dat (8 bodů vč. Data D)</option>
+          <option value="EXTRACT">1. Extrahování dat (7 bodů vč. Data D)</option>
           <option value="WRITE">2. Zápis dat C (9 bodů vč. Num.Meas. & Save)</option>
           <option value="DELETE">3. Smazání položek (3 body)</option>
           <option value="MACRO_IO">4. Pouze pole #macroIO v HTML (1 bod / 2. monitor)</option>
@@ -444,6 +438,8 @@
   let extractCurrentPage = -1;
   let extractCurrentVisualRow = -1;
   let extractPagesCompleted = 0;
+  let extractGapFillMode = false;
+  let extractKnownTotal = 0;
   let currentPageExtracted = [];
   let tempA = "", tempB = "", tempPos = "";
   let lastValidC = "";
@@ -480,6 +476,7 @@
     folders: ["Výchozí složka"],
     activeFolder: "Výchozí složka",
     folderTotals: { "Výchozí složka": 50 },
+    folderEndDetected: {},
     retardation: 0,
     logs: [],
     globalSeq: 1
@@ -499,7 +496,7 @@
     9: "Tlačítko Adopt / Allow",
     10: "Pole #macroIO (v HTML)",
     11: "Pole Position (v General)",
-    12: "Tlačítko Cancel / Zavřít",
+    12: "Tlačítko Cancel / Zavřít (rezerva)",
     13: "Position 2 (rezerva)",
     14: "Tlačítko Smazat",
     15: "Potvrdit smazání",
@@ -532,8 +529,9 @@
     {x: 179, y: 94}   // 19
   ];
 
+  // Extrakce už nevyžaduje klikat Cancel (Bod 12)
   const CAL_SEQUENCES = {
-    EXTRACT:  [0, 2, 3, 4, 5, 11, 19, 12],
+    EXTRACT:  [0, 2, 3, 4, 5, 11, 19],
     WRITE:    [0, 1, 5, 6, 7, 8, 9, 17, 18],
     DELETE:   [0, 14, 15],
     MACRO_IO: [10]
@@ -545,11 +543,6 @@
   let webCalIdx = 0;
 
   function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
-
-  function toggleAutoEndUI() {
-    const auto = document.getElementById('extractAutoEnd').checked;
-    document.getElementById('extractTo').disabled = auto;
-  }
 
   // --- ÚPRAVA ŠÍŘKY SLOUPCŮ TABULKY ---
   function applyDefaultColumnWidths() {
@@ -610,7 +603,6 @@
         e.preventDefault();
         e.stopPropagation();
 
-        // Při prvním tažení zamkneme všechny sloupce na jejich aktuální pixelové šířky
         const widths = ths.map(h => Math.max(28, Math.round(h.getBoundingClientRect().width)));
         let total = widths.reduce((a, b) => a + b, 0);
         cols.forEach((col, i) => { col.style.width = widths[i] + 'px'; });
@@ -701,12 +693,12 @@
     if (!appState.folders || appState.folders.length === 0) appState.folders = ["Výchozí složka"];
     if (!appState.activeFolder || !appState.folders.includes(appState.activeFolder)) appState.activeFolder = appState.folders[0];
     if (!appState.folderTotals) appState.folderTotals = {};
+    if (!appState.folderEndDetected) appState.folderEndDetected = {};
     if (typeof appState.retardation !== 'number') appState.retardation = 0;
     if (!appState.globalSeq) appState.globalSeq = 1;
     if (!Array.isArray(appState.logs)) appState.logs = [];
 
     document.getElementById('dbRetardation').value = appState.retardation;
-    toggleAutoEndUI();
     renderFolders();
     syncFolderTotalInput();
 
@@ -729,7 +721,11 @@
 
   function saveFolderTotal() {
     const val = Math.max(1, parseInt(document.getElementById('dbTotalItems').value, 10) || 1);
+    const prev = appState.folderTotals[appState.activeFolder] || 0;
     appState.folderTotals[appState.activeFolder] = val;
+    if (val > prev && appState.folderEndDetected) {
+      appState.folderEndDetected[appState.activeFolder] = false;
+    }
     saveState();
   }
 
@@ -767,6 +763,7 @@
       appState.folders.push(clean);
       appState.activeFolder = clean;
       appState.folderTotals[clean] = 50;
+      appState.folderEndDetected[clean] = false;
       activeRowId = null;
       activeRowMode = null;
       saveState(); renderFolders(); syncFolderTotalInput(); renderLog(); updateStats();
@@ -778,6 +775,7 @@
     if (confirm(`Opravdu chceš vymazat složku ${appState.activeFolder}?`)) {
       appState.logs = appState.logs.filter(l => l.folder !== appState.activeFolder);
       delete appState.folderTotals[appState.activeFolder];
+      if (appState.folderEndDetected) delete appState.folderEndDetected[appState.activeFolder];
       appState.folders = appState.folders.filter(f => f !== appState.activeFolder);
       appState.activeFolder = appState.folders[0];
       activeRowId = null;
@@ -933,6 +931,76 @@
     lbl.style.color = color;
   }
 
+  // --- VÝPOČET DOSUD NEEXTRAHOVANÝCH ŘÁDKŮ PRO STRÁNKU ---
+  function getExtractedEffectiveRowsSet() {
+    const folderLogs = appState.logs.filter(l => l.folder === appState.activeFolder && !l.deleted);
+    const set = new Set();
+    for (const l of folderLogs) {
+      if (l.listIndex && l.listIndex > 0) {
+        set.add(getEffectiveDbRow(l));
+      }
+    }
+    return set;
+  }
+
+  async function handleReqPage(p) {
+    const extractedSet = getExtractedEffectiveRowsSet();
+
+    if (extractGapFillMode) {
+      const total = extractKnownTotal;
+      const lastPage = Math.max(0, Math.floor((total - 1) / 12));
+      if (p > lastPage) {
+        await sendToMacro("PAGE_DONE");
+        return;
+      }
+
+      // Zkontroluje, jestli na stránce p nebo některé další ještě něco chybí
+      let anyMissingFromHere = false;
+      for (let page = p; page <= lastPage; page++) {
+        const pageTop = Math.min(page * 12 + 1, Math.max(1, total - 11));
+        const maxV = Math.min(11, total - pageTop);
+        for (let v = 0; v <= maxV; v++) {
+          if (!extractedSet.has(pageTop + v)) {
+            anyMissingFromHere = true;
+            break;
+          }
+        }
+        if (anyMissingFromHere) break;
+      }
+
+      if (!anyMissingFromHere) {
+        await sendToMacro("PAGE_DONE");
+        return;
+      }
+
+      const topItem = Math.min(p * 12 + 1, Math.max(1, total - 11));
+      const maxV = Math.min(11, total - topItem);
+      let mask = 0;
+      for (let v = 0; v <= maxV; v++) {
+        if (!extractedSet.has(topItem + v)) {
+          mask |= (1 << v);
+        }
+      }
+      if (mask === 0) {
+        setStepLabel(`EXTRAKT: Strana ${p + 1} již kompletní, přeskakuji...`);
+      }
+      await sendToMacro(`PAGE_MASK:${mask}:${topItem}`);
+    } else {
+      // Auto-konec DB: na každé straně přeskočí všechny už extrahované polohy
+      const topItem = p * 12 + 1;
+      let mask = 0;
+      for (let v = 0; v < 12; v++) {
+        if (!extractedSet.has(topItem + v)) {
+          mask |= (1 << v);
+        }
+      }
+      if (mask === 0) {
+        setStepLabel(`EXTRAKT: Strana ${p + 1} (#${topItem}–#${topItem + 11}) již načtena, přeskakuji...`);
+      }
+      await sendToMacro(`PAGE_MASK:${mask}:${topItem}`);
+    }
+  }
+
   // --- ZPRACOVÁNÍ ZPRÁV PŘES USB SERIAL OD MAKROPADU ---
   function handleSerialMessage(msg) {
     if (msg.startsWith("CAL_DONE:")) {
@@ -947,6 +1015,14 @@
           webCalIdx++;
           advanceWebCalibration();
         }
+      }
+      return;
+    }
+
+    if (msg.startsWith("REQ_PAGE:")) {
+      const p = parseInt(msg.slice(9), 10);
+      if (!isNaN(p) && readingActive) {
+        handleReqPage(p);
       }
       return;
     }
@@ -983,7 +1059,7 @@
         readingActive = false;
         extractStep = 0;
         currentPageExtracted = [];
-        setStepLabel("HOTOVO: Extrakce dokončena.", "var(--ok)");
+        setStepLabel("HOTOVO: Všechny chybějící položky extrahovány.", "var(--ok)");
       }
       return;
     }
@@ -1086,19 +1162,40 @@
     await sendToMacro(`GOTO:${X}:${N}`);
   }
 
-  // --- EXTRAKCE DAT (BLOKOVĚ ODSPODU 12→1, 24→13… + AUTO-DETEKCE KONCE DB) ---
+  // --- EXTRAKCE POUZE DOSUD NEEXTRAHOVANÝCH POLOH ---
   async function startReadingCycle() {
     if (!(await ensureSerialConnected())) return;
     if (dbData.length === 0) return alert("Nejprve načti data z Excelu!");
 
-    await syncCoordsToMacro();
+    ensureListIndicesForActiveFolder();
 
-    const autoEnd = document.getElementById('extractAutoEnd').checked;
-    const startItem = Math.max(1, parseInt(document.getElementById('extractFrom').value, 10) || 1);
-    const endItem = autoEnd
-      ? 2400
-      : Math.max(startItem, parseInt(document.getElementById('extractTo').value, 10) || 100);
-    const totalItems = Math.max(1, parseInt(document.getElementById('dbTotalItems').value, 10) || 50);
+    const extractedSet = getExtractedEffectiveRowsSet();
+    const endDetected = !!(appState.folderEndDetected && appState.folderEndDetected[appState.activeFolder]);
+    const knownTotal = parseInt(document.getElementById('dbTotalItems').value, 10) || 0;
+
+    extractGapFillMode = false;
+    extractKnownTotal = knownTotal;
+
+    if (endDetected && knownTotal >= 1) {
+      let missingCount = 0;
+      for (let i = 1; i <= knownTotal; i++) {
+        if (!extractedSet.has(i)) missingCount++;
+      }
+
+      if (missingCount === 0) {
+        const rescan = confirm(
+          `Všech ${knownTotal} položek v této složce už je extrahováno.\n` +
+          `Chceš zkontrolovat konec DB, jestli v ní nepřibyly nové položky?`
+        );
+        if (!rescan) return;
+        appState.folderEndDetected[appState.activeFolder] = false;
+        saveState();
+      } else {
+        extractGapFillMode = true;
+      }
+    }
+
+    await syncCoordsToMacro();
 
     readingActive = true;
     extractStep = 0;
@@ -1106,7 +1203,6 @@
     extractCurrentVisualRow = -1;
     extractPagesCompleted = 0;
     currentPageExtracted = [];
-    extractCurrentRow = autoEnd ? (Math.floor((startItem - 1) / 12) * 12 + 12) : Math.min(Math.floor((startItem - 1) / 12) * 12 + 12, endItem);
     tempA = ""; tempB = ""; tempPos = "";
 
     const io = document.getElementById('macroIO');
@@ -1114,11 +1210,11 @@
     io.focus();
 
     setStepLabel(
-      autoEnd
-        ? `EXTRAKT (Auto-konec DB): Spouštím čtení po blocích 12→1 od #${startItem}...`
-        : `EXTRAKT (Rozsah ${startItem}–${endItem}): Spouštím čtení po blocích odspodu...`
+      extractGapFillMode
+        ? `EXTRAKT: Dočítám pouze chybějící polohy (v rozsahu 1–${extractKnownTotal})...`
+        : `EXTRAKT: Čtu pouze dosud nenačtené polohy (12→1, 24→13…)...`
     );
-    await sendToMacro(`READ_BATCH:${startItem}:${endItem}:${totalItems}:${autoEnd ? 1 : 0}`);
+    await sendToMacro("READ_MISSING");
   }
 
   // --- ZÁPIS DAT C DO DB (POUZE NESEDÍCÍ) ---
@@ -1305,7 +1401,6 @@
   // --- ZPRACOVÁNÍ VSTUPU Z #macroIO (PŘI EXTRAKCI) ---
   const ioInput = document.getElementById('macroIO');
 
-  // Automatické zaostření pole #macroIO při přepnutí zpět do HTML okna nebo po F2 od makropadu
   window.addEventListener('focus', () => {
     if (readingActive) {
       ioInput.focus();
@@ -1355,7 +1450,8 @@
         await sendToMacro("STOP");
 
         const canAutoDetectEnd =
-          (extractPagesCompleted > 0 || currentPageExtracted.length > 0) &&
+          !extractGapFillMode &&
+          (extractPagesCompleted > 0 || currentPageExtracted.length > 0 || extractCurrentPage > 0) &&
           typeof existingItem.listIndex === 'number' &&
           existingItem.listIndex > 0 &&
           extractCurrentVisualRow >= 0;
@@ -1363,20 +1459,29 @@
         if (canAutoDetectEnd) {
           const matchedIdx = existingItem.listIndex;
           const vDup = extractCurrentVisualRow;
+          const pageFirst = extractCurrentPage * 12 + 1;
           let renumberedCount = 0;
 
-          for (const entry of currentPageExtracted) {
-            const logItem = appState.logs.find(l => l.id === entry.id);
-            if (logItem) {
-              logItem.listIndex = matchedIdx + (entry.visualRow - vDup);
-              renumberedCount++;
-            }
+          // Přepočítá všechny položky na této poslední neúplné straně (včetně případného přerušeného pokusu)
+          const lastPageLogs = appState.logs.filter(l =>
+            l.folder === appState.activeFolder &&
+            !l.deleted &&
+            l.id !== existingItem.id &&
+            l.listIndex >= pageFirst &&
+            l.listIndex <= pageFirst + 11
+          );
+
+          for (const logItem of lastPageLogs) {
+            const origV = logItem.listIndex - pageFirst;
+            logItem.listIndex = matchedIdx + (origV - vDup);
+            renumberedCount++;
           }
 
           const detectedTotal = matchedIdx + (11 - vDup);
           if (detectedTotal >= 1) {
             document.getElementById('dbTotalItems').value = detectedTotal;
             appState.folderTotals[appState.activeFolder] = detectedTotal;
+            appState.folderEndDetected[appState.activeFolder] = true;
           }
 
           currentPageExtracted = [];
